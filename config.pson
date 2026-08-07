@@ -1,0 +1,320 @@
+server {
+    host       = "0.0.0.0"
+    port       = 8480
+    tls_port   = 8481
+    cert_file  = "certs/server.crt"
+    key_file   = "certs/server.key"
+    web_root   = "web"
+    log_dir    = "logs"
+    log_max_mb = 10
+
+    # Thread pool -- shared by HTTP and TLS acceptors.
+    # thread_pool_workers: number of worker threads (default: hw_concurrency * 2, min 4).
+    # thread_pool_queue:   max pending connections before accept blocks (default 512).
+    # Set thread_pool_workers = 0 to use the default auto-sizing.
+    thread_pool_workers = 0
+    thread_pool_queue   = 512
+}
+
+auth {
+    enabled                  = true
+    session_hours            = 8
+    bcrypt_cost              = 12
+    rate_limit_max_attempts  = 5
+    rate_limit_window_sec    = 60
+
+    # Comma-separated peer addresses whose X-Forwarded-For header is believed
+    # when identifying the client for login rate limiting. Leave EMPTY unless
+    # this server actually sits behind a reverse proxy: any client can forge
+    # X-Forwarded-For, and trusting it from arbitrary peers lets an attacker
+    # get a fresh rate-limit bucket per request. Example: "127.0.0.1, 10.0.0.5"
+    trusted_proxies          = ""
+
+    admin_user    = "admin"
+    admin_pass    = "Antique#2026"
+
+    dealer_user   = "dealer"
+    dealer_pass   = "Dealer#2026"
+
+    viewer_user   = "viewer"
+    viewer_pass   = "Viewer#2026"
+}
+
+database {
+    path = "data/antique.db"
+}
+
+app {
+    version           = "1.3.3"
+    name              = "Open Road Antique Marketplace"
+    # prefix: shown above the name in the logo composite (login + dashboard banner).
+    # If blank, defaults to the first word of app.name uppercased.
+    # Example: prefix = "Tina's"  name = "Tina's Antique Marketplace"
+    prefix            = "Metis"
+
+    # Currency settings -- symbol, ISO 4217 code, and BCP 47 locale
+    # Used by the browser to format all monetary values via Intl.NumberFormat.
+    # Common examples:
+    #   USD  $   en-US     US Dollar
+    #   EUR  EUR eu-DE     Euro (German)
+    #   GBP  GBP en-GB     British Pound
+    #   CAD  $   en-CA     Canadian Dollar
+    #   AUD  $   en-AU     Australian Dollar
+    #   JPY  JPY ja-JP     Japanese Yen
+    #   CHF  CHF de-CH     Swiss Franc
+    #   MXN  $   es-MX     Mexican Peso
+    #   BRL  R$  pt-BR     Brazilian Real
+    #   INR  INR en-IN     Indian Rupee
+    #   CNY  CNY zh-CN     Chinese Yuan
+    #   HKD  $   zh-HK     Hong Kong Dollar
+    #   SEK  kr  sv-SE     Swedish Krona
+    #   NOK  kr  nb-NO     Norwegian Krone
+    #   DKK  kr  da-DK     Danish Krone
+    currency          = "USD"
+    currency_symbol   = "$"
+    currency_code     = "USD"
+    currency_locale   = "en-US"
+
+    items_per_page    = 20
+    photos_dir        = "photos"
+    backup_dir        = "backups"
+    backup_keep       = 7
+    backup_hour       = 2
+}
+
+items {
+    # Deleting an item is refused while a listing still points at it with one of
+    # these statuses. Comma-separated; matching is case-insensitive. Leave empty
+    # to allow deletion regardless of listing state.
+    #
+    # A listing carries the record of what was offered, where, and for how much.
+    # Nulling its item_id to let the item go would leave a row that no longer
+    # says which item it described, so the listing is kept and the delete is
+    # refused instead.
+    delete_blocking_listing_status = "active, listed"
+
+    # Listings in these statuses are removed along with the item. DELETE
+    # /api/listings/:id is a soft delete -- it sets status='removed' and keeps
+    # the row -- so without this an item could never be deleted once listed.
+    delete_purges_listing_status   = "removed, ended, expired"
+}
+
+layaway {
+    # Layaway plan defaults
+    min_deposit_pct     = 20          # minimum deposit percentage
+    max_duration_days   = 180         # maximum plan duration in days
+    late_fee_pct        = 0           # late fee percentage (0 = disabled)
+    cancellation_fee_pct = 10         # fee charged on cancelled plans
+}
+
+s3 {
+    # S3-compatible backup -- works with AWS S3, MinIO, Backblaze B2, Cloudflare R2, Wasabi
+    # Set enabled = true and fill in credentials to push nightly backups to cloud storage.
+    # No external libraries required -- uses C++20 HTTP client with AWS Signature V4.
+    enabled           = false
+    endpoint          = ""          # e.g. https://s3.us-east-1.amazonaws.com (AWS)
+                                    #      https://s3.us-west-001.backblazeb2.com (B2)
+                                    #      http://localhost:9000 (MinIO)
+    bucket            = ""          # bucket name
+    region            = "us-east-1" # AWS region or "us-east-1" for MinIO/B2
+    access_key        = ""          # AWS Access Key ID / MinIO user / B2 keyID
+    secret_key        = ""          # AWS Secret Key / MinIO password / B2 applicationKey
+    prefix            = "metis-backups/" # key prefix inside the bucket
+    push_hour         = 3           # hour (0-23) to push backup; runs after local backup
+}
+
+audit {
+    # Audit log signing -- HMAC-SHA256 each audit trail entry for tamper detection
+    # Set a strong random key (32+ characters). Do NOT change after going live
+    # or existing signatures will not verify.
+    # Generate: openssl rand -hex 32
+    signing_key         = ""          # leave empty to disable signing
+}
+
+email {
+    enabled      = false
+    smtp_host    = "smtp.gmail.com"
+    smtp_port    = 587
+    smtp_user    = ""
+    smtp_pass    = ""
+    from_address = ""
+    from_name    = "Open Road Antique Marketplace"
+}
+
+cc_fees {
+    # Processor rate defaults used by GET /api/cc-fees/calculate
+    # Format: <processor>_pct and <processor>_flat
+    # Add your own processors using the same pattern.
+    stripe_pct        = 2.9
+    stripe_flat       = 0.30
+    square_pct        = 2.6
+    square_flat       = 0.10
+    paypal_pct        = 3.49
+    paypal_flat       = 0.49
+    venmo_pct         = 1.9
+    venmo_flat        = 0.10
+    cash_pct          = 0.0
+    cash_flat         = 0.0
+    check_pct         = 0.0
+    check_flat        = 0.0
+}
+
+settlements {
+    enabled     = false      # set true to enable nightly settlement checks
+    grace_days  = 7          # days after sale before settlement is generated
+    check_hour  = 3          # hour (0-23) to run settlement check
+}
+
+sku {
+    prefix      = "AMP"      # prefix for auto-generated SKUs (AMP-2026-00042)
+}
+
+booth_rent {
+    # Automated rent collection and discount rules
+    # All monetary values in the app currency (config.pson app.currency)
+
+    collection_enabled  = false   # set true to enable automated invoice generation
+    collection_hour     = 8       # hour to run daily collection check
+    invoice_day         = 1       # day of month to generate rent invoices
+    due_day             = 5       # day of month rent is due
+    grace_days          = 5       # days after due_day before late fee applies
+
+    # Early payment discount: applied if paid before discount_before_day
+    early_pay_discount_pct   = 5.0
+    early_pay_before_day     = 3      # paid before 3rd of month = 5% off
+
+    # Loyalty discount: applied after loyalty_months consecutive payments
+    loyalty_discount_pct     = 10.0
+    loyalty_months           = 12
+
+    # Multi-booth discount: applied when vendor has >= multi_booth_count booths
+    multi_booth_discount_pct = 7.5
+    multi_booth_count        = 3
+
+    # Late fee: applied after grace period
+    late_fee_pct             = 5.0   # 5% of monthly_rate
+
+    # Email reminders
+    send_invoice_email       = false  # email invoice on generation
+    send_reminder_email      = false  # email reminder 2 days before due
+    send_overdue_email       = false  # email overdue notice after grace period
+}
+
+tax {
+    # Sales tax collection
+    # Set enabled = true to collect and display tax on sales, invoices, and receipts.
+    # Tax is calculated on sale_price (gross, before fees/shipping).
+    # Change rate and label when your jurisdiction rate changes -- no rebuild needed.
+    #
+    # nexus_state: 2-letter state code where you have tax nexus (informational).
+    # rate: your combined state + local rate as a decimal (e.g. 0.0825 = 8.25%)
+    # label: shown on invoices, receipts, and the tax report
+    #
+    # US State base rates (add your local rate to get the combined rate):
+    #   AL 4.00%   AK 0.00%   AZ 5.60%   AR 6.50%   CA 7.25%
+    #   CO 2.90%   CT 6.35%   DE 0.00%   FL 6.00%   GA 4.00%
+    #   HI 4.00%   ID 6.00%   IL 6.25%   IN 7.00%   IA 6.00%
+    #   KS 6.50%   KY 6.00%   LA 4.45%   ME 5.50%   MD 6.00%
+    #   MA 6.25%   MI 6.00%   MN 6.875%  MS 7.00%   MO 4.225%
+    #   MT 0.00%   NE 5.50%   NV 6.85%   NH 0.00%   NJ 6.625%
+    #   NM 5.00%   NY 4.00%   NC 4.75%   ND 5.00%   OH 5.75%
+    #   OK 4.50%   OR 0.00%   PA 6.00%   RI 7.00%   SC 6.00%
+    #   SD 4.50%   TN 7.00%   TX 6.25%   UT 4.85%   VT 6.00%
+    #   VA 5.30%   WA 6.50%   WV 6.00%   WI 5.00%   WY 4.00%
+    #   DC 6.00%
+    #
+    # Texas default (6.25% state + up to 2.00% local = 8.25% combined max):
+    enabled             = true
+    rate                = 0.0825       # 8.25% = TX 6.25% state + 2.00% local
+    label               = "Sales Tax (8.25%)"
+    nexus_state         = "TX"
+    resale_exempt       = true         # enable resale certificate exemption on sales
+}
+
+pos {
+    # POS hardware integration
+    enabled             = false
+    receipt_printer_ip  = "192.168.1.100"   # ESC/POS network printer IP
+    receipt_printer_port= 9100              # standard ESC/POS port
+    receipt_printer_type= "network"         # network | usb_serial | none
+    cash_drawer_enabled = false             # trigger via receipt printer pulse
+    receipt_header      = "Open Road Antique Marketplace"
+    receipt_footer      = "Thank you for your purchase!"
+    receipt_show_logo   = false
+    barcode_scanner_enabled = true          # HID keyboard wedge (browser-native)
+}
+
+sync {
+    # Platform listing sync -- set enabled=true per channel and add credentials
+    # Changes take effect on restart.
+
+    ebay {
+        enabled         = false
+        client_id       = ""
+        client_secret   = ""
+        refresh_token   = ""
+        sandbox         = true      # set false for production
+        sync_interval_min = 30      # how often to poll for updates
+        auto_mark_sold  = true      # auto-record sale when eBay order received
+    }
+
+    etsy {
+        enabled         = false
+        api_key         = ""
+        api_secret      = ""
+        access_token    = ""
+        shop_id         = ""
+        sync_interval_min = 30
+        auto_mark_sold  = true
+    }
+
+    chairish {
+        enabled         = false
+        api_key         = ""
+        sync_interval_min = 60
+        auto_mark_sold  = true
+    }
+
+    onedibs {
+        enabled         = false
+        api_key         = ""
+        dealer_id       = ""
+        sync_interval_min = 60
+        auto_mark_sold  = false     # 1stDibs requires manual sale confirmation
+    }
+}
+
+# Platform API endpoints (override for sandbox or custom domains)
+sync_hosts {
+    ebay_sandbox    = "api.sandbox.ebay.com"
+    ebay_production = "api.ebay.com"
+    etsy            = "openapi.etsy.com"
+    onedibs         = "api.1stdibs.com"
+    chairish        = "api.chairish.com"
+}
+
+# ---------------------------------------------------------------------------
+# Future compute infrastructure (planned C++20 implementation)
+# GPU, Kubernetes, and Container support will be implemented in native C++20
+# for Windows, Linux, and macOS -- no Docker, no external orchestration tools.
+# ---------------------------------------------------------------------------
+compute {
+    # GPU acceleration (planned)
+    # Enables GPU-accelerated image processing and analytics pipelines.
+    # Backend: CUDA (NVIDIA) or OpenCL (cross-platform) via native C++20.
+    gpu_enabled         = false
+    gpu_backend         = "opencl"     # opencl | cuda | none
+    gpu_device_index    = 0            # 0 = first available device
+
+    # Kubernetes-style workload orchestration (planned)
+    # Native C++20 orchestration layer for multi-node deployments.
+    kubernetes_enabled  = false
+    kubernetes_api_host = "localhost"
+    kubernetes_api_port = 6443
+    kubernetes_namespace= "metis"
+
+    # Container runtime integration (planned)
+    # Native C++20 OCI-compatible container management (no Docker required).
+    containers_enabled  = false
+    container_runtime   = "none"       # none | oci | custom
+}

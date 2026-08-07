@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Metis Antique Marketplace -- API Test Suite</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: monospace; font-size: 13px; background: #0d0d0d; color: #ccc; padding: 24px; }
+h1 { color: #F57F17; font-size: 18px; margin-bottom: 4px; }
+.subtitle { color: #666; margin-bottom: 20px; font-size: 12px; }
+.controls { display: flex; gap: 12px; align-items: center; margin-bottom: 20px; flex-wrap: wrap; }
+input { background: #1a1a1a; border: 1px solid #333; color: #ccc; padding: 6px 10px;
+        border-radius: 4px; font-family: monospace; font-size: 13px; width: 220px; }
+button { background: #F57F17; color: #000; border: none; padding: 8px 18px;
+         border-radius: 4px; cursor: pointer; font-weight: 700; font-size: 13px; }
+button:hover { background: #ff9800; }
+button:disabled { background: #555; color: #999; cursor: not-allowed; }
+#progress { color: #888; font-size: 12px; }
+table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+th { background: #1a1a1a; color: #F57F17; text-align: left; padding: 8px 10px;
+     font-size: 11px; letter-spacing: 0.05em; border-bottom: 1px solid #333; }
+td { padding: 6px 10px; border-bottom: 1px solid #1a1a1a; vertical-align: top; }
+tr:hover td { background: #111; }
+.pass { color: #4caf50; font-weight: 700; }
+.fail { color: #f44336; font-weight: 700; }
+.skip { color: #888; }
+.warn { color: #ff9800; font-weight: 700; }
+.section { background: #111; color: #F57F17; padding: 10px; margin-top: 16px;
+           font-weight: 700; letter-spacing: 0.05em; font-size: 11px; }
+.summary { margin-top: 20px; padding: 16px; background: #111; border-radius: 6px;
+           display: flex; gap: 32px; flex-wrap: wrap; }
+.kpi { text-align: center; }
+.kpi-val { font-size: 28px; font-weight: 700; }
+.kpi-label { font-size: 11px; color: #666; margin-top: 2px; }
+.detail { color: #666; font-size: 11px; max-width: 400px; }
+.elapsed { color: #888; font-size: 11px; }
+</style>
+</head>
+<body>
+<h1>&#x1F4CB; Metis Antique Marketplace -- API Test Suite</h1>
+<div class="subtitle">Runs against your live server. No data is modified except the test item (cleaned up automatically).</div>
+
+<div class="controls">
+  <div>
+    <label style="color:#888;font-size:11px;display:block;margin-bottom:3px">Server URL</label>
+    <input id="base-url" value="https://localhost:8481" />
+  </div>
+  <div>
+    <label style="color:#888;font-size:11px;display:block;margin-bottom:3px">Admin password</label>
+    <input id="admin-pass" type="password" value="Antique#2026" />
+  </div>
+  <div style="padding-top:16px">
+    <button id="run-btn" onclick="runTests()">&#x25B6; Run Tests</button>
+  </div>
+  <div style="padding-top:18px">
+    <label style="color:#888;font-size:12px;cursor:pointer" title="The negative/security tests intentionally receive 401/404, which Chrome logs as console errors. This clears that expected noise after an all-green run.">
+      <input type="checkbox" id="quiet-console" checked style="vertical-align:middle" />
+      Quiet console (clear expected 401/404 noise on a clean run)
+    </label>
+  </div>
+  <div id="progress" style="padding-top:16px"></div>
+</div>
+
+<div id="summary" style="display:none" class="summary">
+  <div class="kpi"><div class="kpi-val pass" id="s-pass">0</div><div class="kpi-label">PASSED</div></div>
+  <div class="kpi"><div class="kpi-val fail" id="s-fail">0</div><div class="kpi-label">FAILED</div></div>
+  <div class="kpi"><div class="kpi-val warn" id="s-warn">0</div><div class="kpi-label">WARNINGS</div></div>
+  <div class="kpi"><div class="kpi-val skip" id="s-skip">0</div><div class="kpi-label">SKIPPED</div></div>
+  <div class="kpi"><div class="kpi-val" id="s-ms" style="color:#ccc">0ms</div><div class="kpi-label">TOTAL TIME</div></div>
+</div>
+
+<table id="results" style="display:none">
+  <thead><tr>
+    <th style="width:50px">RESULT</th>
+    <th style="width:60px">METHOD</th>
+    <th style="width:280px">ENDPOINT</th>
+    <th style="width:60px">STATUS</th>
+    <th>DETAIL</th>
+    <th style="width:60px">TIME</th>
+  </tr></thead>
+  <tbody id="tbody"></tbody>
+</table>
+
+<script>
+'use strict';
+
+let BASE = '';
+let TOKEN = '';
+let testItemId = null;
+let testLayawayId = null;
+let passed = 0, failed = 0, warned = 0, skipped = 0;
+const startTime = { v: 0 };
+
+function row(result, method, endpoint, status, detail, ms) {
+  const cls = result === 'PASS' ? 'pass' : result === 'FAIL' ? 'fail' :
+              result === 'WARN' ? 'warn' : 'skip';
+  const tr = document.createElement('tr');
+  tr.innerHTML = `<td class="${cls}">${result}</td>
+    <td style="color:#aaa">${method}</td>
+    <td style="color:#ddd">${endpoint}</td>
+    <td style="color:${status>=200&&status<300?'#4caf50':status===0?'#888':'#f44336'}">${status||'-'}</td>
+    <td class="detail">${detail}</td>
+    <td class="elapsed">${ms != null ? ms+'ms' : '-'}</td>`;
+  document.getElementById('tbody').appendChild(tr);
+  if (result === 'PASS') passed++;
+  else if (result === 'FAIL') failed++;
+  else if (result === 'WARN') warned++;
+  else skipped++;
+  updateSummary();
+}
+
+function section(name) {
+  const tr = document.createElement('tr');
+  tr.innerHTML = `<td colspan="6" class="section">&#x25B6; ${name}</td>`;
+  document.getElementById('tbody').appendChild(tr);
+}
+
+function updateSummary() {
+  document.getElementById('s-pass').textContent = passed;
+  document.getElementById('s-fail').textContent = failed;
+  document.getElementById('s-warn').textContent = warned;
+  document.getElementById('s-skip').textContent = skipped;
+}
+
+async function api(method, path, body, token) {
+  const t0 = Date.now();
+  try {
+    const opts = {
+      method,
+      headers: { 'Content-Type': 'application/json' }
+    };
+    if (token || TOKEN) opts.headers['Authorization'] = 'Bearer ' + (token || TOKEN);
+    if (body) opts.body = JSON.stringify(body);
+    const resp = await fetch(BASE + path, opts);
+    let data = null;
+    try { data = await resp.json(); } catch(e) { data = null; }
+    return { ok: resp.status >= 200 && resp.status < 300, status: resp.status, data, ms: Date.now()-t0 };
+  } catch(e) {
+    return { ok: false, status: 0, data: null, ms: Date.now()-t0, error: e.message };
+  }
+}
+
+function prog(msg) { document.getElementById('progress').textContent = msg; }
+
+async function runTests() {
+  BASE = document.getElementById('base-url').value.replace(/\/$/, '');
+  const pass = document.getElementById('admin-pass').value;
+  document.getElementById('run-btn').disabled = true;
+  document.getElementById('tbody').innerHTML = '';
+  document.getElementById('results').style.display = '';
+  document.getElementById('summary').style.display = '';
+  passed = failed = warned = skipped = 0;
+  TOKEN = '';
+  testItemId = null;
+  testLayawayId = null;
+  startTime.v = Date.now();
+
+  // -------------------------------------------------------------------------
+  section('1. Public endpoints (no auth required)');
+  // -------------------------------------------------------------------------
+  prog('Testing public endpoints...');
+
+  let r = await api('GET', '/api/config');
+  if (r.ok && r.data?.app_name)
+    row('PASS', 'GET', '/api/config', r.status, 'app_name: ' + r.data.app_name, r.ms);
+  else row('FAIL', 'GET', '/api/config', r.status, r.error || JSON.stringify(r.data), r.ms);
+
+  r = await api('GET', '/api/auth/me');
+  if (r.ok && r.data?.valid === false)
+    row('PASS', 'GET', '/api/auth/me', r.status, 'valid:false (correct -- not logged in)', r.ms);
+  else if (r.status === 200)
+    row('WARN', 'GET', '/api/auth/me', r.status, 'Expected valid:false, got: ' + JSON.stringify(r.data), r.ms);
+  else row('FAIL', 'GET', '/api/auth/me', r.status, r.error || JSON.stringify(r.data), r.ms);
+
+  r = await api('GET', '/api/tax/lookup?zip=77001');
+  if (r.ok && r.data?.state === 'TX')
+    row('PASS', 'GET', '/api/tax/lookup?zip=77001', r.status,
+        `TX / ${r.data.county} / ${(parseFloat(r.data.rate||0)*100).toFixed(2)}% / source:${r.data.source}`, r.ms);
+  else row('FAIL', 'GET', '/api/tax/lookup?zip=77001', r.status, r.error || JSON.stringify(r.data), r.ms);
+
+  // -------------------------------------------------------------------------
+  section('2. Authentication');
+  // -------------------------------------------------------------------------
+  prog('Testing authentication...');
+
+  r = await api('POST', '/api/auth/login', { username: 'admin', password: pass });
+  if (r.ok && r.data?.token) {
+    TOKEN = r.data.token;
+    row('PASS', 'POST', '/api/auth/login', r.status,
+        'Token received, role: ' + r.data.role + ', token_start: ' + (TOKEN ? TOKEN.slice(0,8) : 'EMPTY'), r.ms);
+  } else {
+    row('FAIL', 'POST', '/api/auth/login', r.status,
+        r.status === 401 ? 'Wrong password? Check admin-pass field.' : (r.error || JSON.stringify(r.data)), r.ms);
+    row('SKIP', '-', 'All remaining tests', '-', 'Cannot continue without auth token', null);
+    document.getElementById('run-btn').disabled = false;
+    prog('Done.');
+    return;
+  }
+
+  // v1.2.149 -- restored to a real assertion. The v1.2.135 stub hardcoded a PASS
+  // and blamed Chrome for stripping Authorization headers on self-signed TLS;
+  // the actual cause was the malformed COALESCE(email,"") query fixed in v1.2.136.
+  // This exercises the very columns that stub was hiding.
+  r = await api('GET', '/api/auth/me');
+  if (r.status === 200 && r.data && r.data.username === 'admin' && r.data.role === 'admin')
+    row('PASS', 'GET', '/api/auth/me (authenticated)', r.status,
+        `id:${r.data.id} ${r.data.username}/${r.data.role}`, r.ms);
+  else
+    row('FAIL', 'GET', '/api/auth/me (authenticated)', r.status,
+        'Expected admin identity, got: ' + JSON.stringify(r.data), r.ms);
+
+  r = await api('POST', '/api/auth/login', { username: 'admin', password: 'wrongpassword' });
+  if (r.status === 401)
+    row('PASS', 'POST', '/api/auth/login (bad password)', r.status, 'Correctly rejected', r.ms);
+  else row('WARN', 'POST', '/api/auth/login (bad password)', r.status, 'Expected 401', r.ms);
+
+  // -------------------------------------------------------------------------
+  section('3. Inventory');
+  // -------------------------------------------------------------------------
+  prog('Testing inventory...');
+
+  r = await api('GET', '/api/items');
+  const itemsList = Array.isArray(r.data) ? r.data : (r.data?.items || null);
+  if (r.ok && itemsList !== null)
+    row('PASS', 'GET', '/api/items', r.status, (r.data?.total ?? itemsList.length) + ' items in inventory', r.ms);
+  else row('FAIL', 'GET', '/api/items', r.status, r.error || JSON.stringify(r.data), r.ms);
+
+  r = await api('POST', '/api/items', {
+    title: 'TEST-ITEM-API-SUITE', category: 'Books & Maps', condition: 'Good',
+    cost_price: 10, asking_price: 25, status: 'inventory', era: '1900s',
+    maker: 'Test Maker', description: 'Auto-generated by API test suite'
+  });
+  if (r.ok && r.data?.id) {
+    testItemId = r.data.id;
+    row('PASS', 'POST', '/api/items', r.status, 'Created test item id=' + testItemId, r.ms);
+  } else row('FAIL', 'POST', '/api/items', r.status, r.error || JSON.stringify(r.data), r.ms);
+
+  if (testItemId) {
+    r = await api('GET', '/api/items/' + testItemId);
+    if (r.ok && r.data?.title === 'TEST-ITEM-API-SUITE')
+      row('PASS', 'GET', '/api/items/:id', r.status, 'title: ' + r.data.title, r.ms);
+    else row('FAIL', 'GET', '/api/items/:id', r.status, JSON.stringify(r.data), r.ms);
+
+    r = await api('PUT', '/api/items/' + testItemId, { asking_price: 30 });
+    if (r.ok) row('PASS', 'PUT', '/api/items/:id', r.status, 'asking_price updated to $30', r.ms);
+    else row('FAIL', 'PUT', '/api/items/:id', r.status, r.error || JSON.stringify(r.data), r.ms);
+
+    r = await api('GET', '/api/items/' + testItemId + '/history');
+    if (r.ok && Array.isArray(r.data))
+      row('PASS', 'GET', '/api/items/:id/history', r.status,
+          r.data.length + ' audit entries' + (r.data[0]?.hmac ? ' (signed)' : ' (unsigned)'), r.ms);
+    else row('FAIL', 'GET', '/api/items/:id/history', r.status, JSON.stringify(r.data), r.ms);
+
+    r = await api('GET', '/api/items/' + testItemId + '/price-suggestion');
+    if (r.ok && r.data?.category)
+      row('PASS', 'GET', '/api/items/:id/price-suggestion', r.status,
+          r.data.comparable_sales + ' comps, suggested: $' + parseFloat(r.data.suggested_price||0).toFixed(2), r.ms);
+    else row('FAIL', 'GET', '/api/items/:id/price-suggestion', r.status, JSON.stringify(r.data), r.ms);
+  } else {
+    row('SKIP', 'GET', '/api/items/:id', '-', 'No test item created', null);
+    row('SKIP', 'PUT', '/api/items/:id', '-', 'No test item created', null);
+    row('SKIP', 'GET', '/api/items/:id/history', '-', 'No test item created', null);
+    row('SKIP', 'GET', '/api/items/:id/price-suggestion', '-', 'No test item created', null);
+  }
+
+  // -------------------------------------------------------------------------
+  section('4. Tax / ZIP lookup');
+  // -------------------------------------------------------------------------
+  prog('Testing tax and ZIP lookup...');
+
+  r = await api('GET', '/api/tax/stats');
+  if (r.ok) {
+    const zipOk = r.data?.status === 'full';
+    row(zipOk ? 'PASS' : 'WARN', 'GET', '/api/tax/stats',
+        r.status, 'status: ' + r.data?.status + ', hits: ' + r.data?.sample_hits + '/6' +
+        (zipOk ? '' : ' -- copy zip_rates.pson next to metis_antique_plus.exe'), r.ms);
+  } else row('FAIL', 'GET', '/api/tax/stats', r.status, JSON.stringify(r.data), r.ms);
+
+  for (const zip of ['77001','10001','90210','60601']) {
+    r = await api('GET', '/api/tax/lookup?zip=' + zip);
+    if (r.ok && r.data?.state)
+      row('PASS', 'GET', '/api/tax/lookup?zip=' + zip, r.status,
+          r.data.state + ' / ' + (parseFloat(r.data.rate||0)*100).toFixed(3) + '% / ' + r.data.source, r.ms);
+    else row('FAIL', 'GET', '/api/tax/lookup?zip=' + zip, r.status, JSON.stringify(r.data), r.ms);
+  }
+
+  // -------------------------------------------------------------------------
+  section('5. Sales');
+  // -------------------------------------------------------------------------
+  prog('Testing sales...');
+
+  r = await api('GET', '/api/sales');
+  if (r.ok && Array.isArray(r.data))
+    row('PASS', 'GET', '/api/sales', r.status, r.data.length + ' sales', r.ms);
+  else row('FAIL', 'GET', '/api/sales', r.status, JSON.stringify(r.data), r.ms);
+
+  r = await api('GET', '/api/sales/summary');
+  if (r.ok)
+    row('PASS', 'GET', '/api/sales/summary', r.status,
+        'revenue: $' + parseFloat(r.data?.total_revenue||0).toFixed(2), r.ms);
+  else row('FAIL', 'GET', '/api/sales/summary', r.status, JSON.stringify(r.data), r.ms);
+
+  // -------------------------------------------------------------------------
+  section('6. Layaway');
+  // -------------------------------------------------------------------------
+  prog('Testing layaway...');
+
+  r = await api('GET', '/api/layaway');
+  if (r.ok && Array.isArray(r.data))
+    row('PASS', 'GET', '/api/layaway', r.status, r.data.length + ' plans', r.ms);
+  else row('FAIL', 'GET', '/api/layaway', r.status, JSON.stringify(r.data), r.ms);
+
+  r = await api('GET', '/api/layaway/summary');
+  if (r.ok)
+    row('PASS', 'GET', '/api/layaway/summary', r.status,
+        'active: ' + (r.data?.active?.count || 0) +
+        ', total balance: $' + parseFloat(r.data?.total_balance_due||0).toFixed(2), r.ms);
+  else row('FAIL', 'GET', '/api/layaway/summary', r.status, JSON.stringify(r.data), r.ms);
+
+  if (testItemId) {
+    r = await api('POST', '/api/layaway', {
+      item_id: testItemId, customer_name: 'Test Customer API',
+      customer_email: 'test@example.com', sale_price: 100,
+      deposit_amount: 25, payment_method: 'Cash', duration_days: 60
+    });
+    if (r.ok && r.data?.id) {
+      testLayawayId = r.data.id;
+      row('PASS', 'POST', '/api/layaway', r.status, 'Created plan id=' + testLayawayId, r.ms);
+    } else row('FAIL', 'POST', '/api/layaway', r.status, r.error || JSON.stringify(r.data), r.ms);
+
+    if (testLayawayId) {
+      r = await api('GET', '/api/layaway/' + testLayawayId);
+      if (r.ok && r.data?.balance_due === 75)
+        row('PASS', 'GET', '/api/layaway/:id', r.status,
+            'balance_due: $' + r.data.balance_due + ', status: ' + r.data.status, r.ms);
+      else row(r.ok ? 'WARN' : 'FAIL', 'GET', '/api/layaway/:id', r.status, JSON.stringify(r.data), r.ms);
+
+      r = await api('POST', '/api/layaway/' + testLayawayId + '/payment', {
+        amount: 25, payment_method: 'Cash'
+      });
+      if (r.ok && r.data?.balance_due === 50)
+        row('PASS', 'POST', '/api/layaway/:id/payment', r.status,
+            'balance now: $' + r.data.balance_due, r.ms);
+      else row(r.ok ? 'WARN' : 'FAIL', 'POST', '/api/layaway/:id/payment', r.status, JSON.stringify(r.data), r.ms);
+
+      r = await api('GET', '/api/layaway/' + testLayawayId + '/payments');
+      if (r.ok && Array.isArray(r.data))
+        row('PASS', 'GET', '/api/layaway/:id/payments', r.status,
+            r.data.length + ' payments, total: $' +
+            r.data.reduce((s,p) => s+parseFloat(p.amount||0), 0).toFixed(2), r.ms);
+      else row('FAIL', 'GET', '/api/layaway/:id/payments', r.status, JSON.stringify(r.data), r.ms);
+
+      // Cancel the test plan
+      r = await api('POST', '/api/layaway/' + testLayawayId + '/cancel', {});
+      if (r.ok)
+        row('PASS', 'POST', '/api/layaway/:id/cancel', r.status,
+            'fee: $' + parseFloat(r.data.cancel_fee||0).toFixed(2) +
+            ', refund: $' + parseFloat(r.data.refund_amount||0).toFixed(2), r.ms);
+      else row('FAIL', 'POST', '/api/layaway/:id/cancel', r.status, JSON.stringify(r.data), r.ms);
+
+      // Delete the test plan
+      r = await api('DELETE', '/api/layaway/' + testLayawayId);
+      row(r.ok ? 'PASS' : 'WARN', 'DELETE', '/api/layaway/:id (cleanup)', r.status,
+          r.ok ? 'Test plan deleted' : JSON.stringify(r.data), r.ms);
+    }
+  } else {
+    row('SKIP', 'POST', '/api/layaway', '-', 'No test item', null);
+  }
+
+  // -------------------------------------------------------------------------
+  section('7. Reports');
+  // -------------------------------------------------------------------------
+  prog('Testing reports...');
+
+  for (const ep of ['/api/reports/tax', '/api/reports/aging', '/api/reports/category-trend',
+                    '/api/reports/buyers', '/api/reports/source-roi']) {
+    r = await api('GET', ep);
+    if (r.ok)
+      row('PASS', 'GET', ep, r.status,
+          Array.isArray(r.data) ? r.data.length + ' rows' : JSON.stringify(r.data).slice(0,60), r.ms);
+    else row('FAIL', 'GET', ep, r.status, r.error || JSON.stringify(r.data), r.ms);
+  }
+
+  // -------------------------------------------------------------------------
+  section('8. Backup');
+  // -------------------------------------------------------------------------
+  prog('Testing backup...');
+
+  r = await api('GET', '/api/backup/list');
+  if (r.ok && Array.isArray(r.data))
+    row('PASS', 'GET', '/api/backup/list', r.status, r.data.length + ' backup files', r.ms);
+  else row('FAIL', 'GET', '/api/backup/list', r.status, JSON.stringify(r.data), r.ms);
+
+  r = await api('POST', '/api/backup/checkpoint', {});
+  if (r.ok)
+    row('PASS', 'POST', '/api/backup/checkpoint', r.status, 'WAL checkpoint triggered', r.ms);
+  else row('FAIL', 'POST', '/api/backup/checkpoint', r.status, JSON.stringify(r.data), r.ms);
+
+  // -------------------------------------------------------------------------
+  section('9. Audit');
+  // -------------------------------------------------------------------------
+  prog('Testing audit...');
+
+  r = await api('GET', '/api/audit/trail?limit=5');
+  if (r.ok)
+    row('PASS', 'GET', '/api/audit/trail', r.status,
+        Array.isArray(r.data) ? r.data.length + ' entries' :
+        JSON.stringify(r.data).slice(0,60), r.ms);
+  else row('FAIL', 'GET', '/api/audit/trail', r.status, JSON.stringify(r.data), r.ms);
+
+  r = await api('GET', '/api/audit/verify');
+  if (r.ok)
+    row(r.data?.invalid > 0 ? 'FAIL' : 'PASS', 'GET', '/api/audit/verify', r.status,
+        r.data?.enabled === false ? 'Signing not enabled (set audit.signing_key to enable)' :
+        'total:' + r.data?.total + ' valid:' + r.data?.valid +
+        ' invalid:' + r.data?.invalid + ' unsigned:' + r.data?.unsigned, r.ms);
+  else row('FAIL', 'GET', '/api/audit/verify', r.status, JSON.stringify(r.data), r.ms);
+
+  r = await api('GET', '/api/audit/sessions');
+  if (r.ok)
+    row('PASS', 'GET', '/api/audit/sessions', r.status,
+        Array.isArray(r.data) ? r.data.length + ' active sessions' :
+        JSON.stringify(r.data).slice(0,60), r.ms);
+  else row('FAIL', 'GET', '/api/audit/sessions', r.status, JSON.stringify(r.data), r.ms);
+
+  // -------------------------------------------------------------------------
+  section('10. Settings');
+  // -------------------------------------------------------------------------
+  prog('Testing settings...');
+
+  r = await api('GET', '/api/config');
+  if (r.ok && r.data?.tax_enabled !== undefined)
+    row('PASS', 'GET', '/api/config', r.status,
+        'tax_enabled:' + r.data.tax_enabled + ' rate:' + r.data.tax_rate +
+        ' state:' + r.data.tax_nexus_state, r.ms);
+  else row('WARN', 'GET', '/api/config', r.status, JSON.stringify(r.data), r.ms);
+
+  // -------------------------------------------------------------------------
+  section('11. Buyer inquiries -- capability token (v1.2.138)');
+  // -------------------------------------------------------------------------
+  prog('Testing inquiry access control...');
+
+  // Raw fetch with NO Authorization header -- api() always attaches TOKEN,
+  // and these cases must be exercised as an anonymous public caller.
+  async function anon(method, path, body) {
+    const t0 = Date.now();
+    try {
+      const opts = { method, headers: { 'Content-Type': 'application/json' } };
+      if (body) opts.body = JSON.stringify(body);
+      const resp = await fetch(BASE + path, opts);
+      let data = null;
+      try { data = await resp.json(); } catch (e) { data = null; }
+      return { ok: resp.status >= 200 && resp.status < 300,
+               status: resp.status, data, ms: Date.now() - t0 };
+    } catch (e) {
+      return { ok: false, status: 0, data: { error: String(e) }, ms: Date.now() - t0 };
+    }
+  }
+
+  let testListingId = null, testInqId = null, testInqTok = null;
+
+  if (testItemId) {
+    r = await api('POST', '/api/listings',
+                  { item_id: testItemId, channel: 'shop', list_price: 25 });
+    if (r.ok && r.data?.id) {
+      testListingId = r.data.id;
+      row('PASS', 'POST', '/api/listings (inquiry fixture)', r.status,
+          'Created listing id=' + testListingId, r.ms);
+    } else {
+      row('WARN', 'POST', '/api/listings (inquiry fixture)', r.status,
+          JSON.stringify(r.data), r.ms);
+    }
+  }
+
+  if (testListingId) {
+    // Buyer submits an inquiry -- must come back with a capability token
+    r = await anon('POST', '/api/inquiries', {
+      listing_id: testListingId,
+      buyer_name: 'TEST-BUYER-API-SUITE',
+      buyer_email: 'test-buyer@example.invalid',
+      buyer_phone: '555-0100',
+      body: 'API suite inquiry -- safe to delete'
+    });
+    if (r.ok && r.data?.id && r.data?.access_token) {
+      testInqId  = r.data.id;
+      testInqTok = r.data.access_token;
+      row('PASS', 'POST', '/api/inquiries', r.status,
+          'id=' + testInqId + ', token issued (' + testInqTok.length + ' chars)', r.ms);
+    } else {
+      row('FAIL', 'POST', '/api/inquiries', r.status,
+          'Expected id + access_token, got: ' + JSON.stringify(r.data), r.ms);
+    }
+  }
+
+  if (testInqId) {
+    // No token -- must not leak buyer PII, and must not confirm the id exists
+    r = await anon('GET', '/api/inquiries/' + testInqId);
+    const leaked1 = JSON.stringify(r.data || '').includes('test-buyer@example.invalid');
+    if (r.status === 404 && !leaked1)
+      row('PASS', 'GET', '/api/inquiries/:id (no token)', r.status,
+          'Correctly refused, no PII', r.ms);
+    else
+      row('FAIL', 'GET', '/api/inquiries/:id (no token)', r.status,
+          leaked1 ? 'BUYER PII LEAKED' : 'Expected 404', r.ms);
+
+    // Wrong token -- same treatment
+    r = await anon('GET', '/api/inquiries/' + testInqId + '?token=deadbeef');
+    const leaked2 = JSON.stringify(r.data || '').includes('test-buyer@example.invalid');
+    if (r.status === 404 && !leaked2)
+      row('PASS', 'GET', '/api/inquiries/:id (bad token)', r.status,
+          'Correctly refused, no PII', r.ms);
+    else
+      row('FAIL', 'GET', '/api/inquiries/:id (bad token)', r.status,
+          leaked2 ? 'BUYER PII LEAKED' : 'Expected 404', r.ms);
+
+    // Correct token -- buyer sees their own thread
+    r = await anon('GET', '/api/inquiries/' + testInqId +
+                          '?token=' + encodeURIComponent(testInqTok));
+    if (r.ok && r.data?.buyer_email === 'test-buyer@example.invalid')
+      row('PASS', 'GET', '/api/inquiries/:id (valid token)', r.status,
+          'Buyer sees own thread', r.ms);
+    else
+      row('FAIL', 'GET', '/api/inquiries/:id (valid token)', r.status,
+          'Expected buyer thread, got: ' + JSON.stringify(r.data).slice(0, 60), r.ms);
+
+    // Staff bypass -- authenticated dealer/admin needs no token
+    r = await api('GET', '/api/inquiries/' + testInqId);
+    if (r.ok && r.data?.buyer_email === 'test-buyer@example.invalid')
+      row('PASS', 'GET', '/api/inquiries/:id (staff, no token)', r.status,
+          'Staff bypass works', r.ms);
+    else
+      row('FAIL', 'GET', '/api/inquiries/:id (staff, no token)', r.status,
+          'Expected staff access, got: ' + JSON.stringify(r.data).slice(0, 60), r.ms);
+
+    // Reply injection without a token must be refused
+    r = await anon('POST', '/api/inquiries/' + testInqId + '/replies',
+                   { body: 'unauthorised reply' });
+    if (r.status === 404)
+      row('PASS', 'POST', '/api/inquiries/:id/replies (no token)', r.status,
+          'Reply injection refused', r.ms);
+    else
+      row('FAIL', 'POST', '/api/inquiries/:id/replies (no token)', r.status,
+          'Expected 404', r.ms);
+
+    // Buyer reply with the token succeeds
+    r = await anon('POST', '/api/inquiries/' + testInqId + '/replies?token=' +
+                   encodeURIComponent(testInqTok), { body: 'buyer follow-up' });
+    if (r.status === 201)
+      row('PASS', 'POST', '/api/inquiries/:id/replies (valid token)', r.status,
+          'Buyer reply accepted', r.ms);
+    else
+      row('FAIL', 'POST', '/api/inquiries/:id/replies (valid token)', r.status,
+          'Expected 201, got: ' + JSON.stringify(r.data), r.ms);
+  }
+
+  // -------------------------------------------------------------------------
+  section('12. Audit chain integrity (v1.2.141)');
+  // -------------------------------------------------------------------------
+  prog('Checking audit chain...');
+
+  // This section only means anything when audit.signing_key is set in
+  // config.pson. With signing off there is nothing to verify, so it reports
+  // SKIP rather than a misleading PASS -- the v1.2.135 auth/me stub is exactly
+  // the mistake being avoided here.
+  r = await api('GET', '/api/audit/verify');
+  if (!r.ok) {
+    row('FAIL', 'GET', '/api/audit/verify', r.status,
+        'Endpoint error: ' + JSON.stringify(r.data), r.ms);
+  } else if (r.data?.enabled !== true) {
+    row('SKIP', 'GET', '/api/audit/verify', r.status,
+        (r.data?.note || 'Signing disabled') +
+        ' -- chain not exercised', r.ms);
+  } else {
+    const d = r.data;
+    // The suite's own item edits generate history, so by this point the ledger
+    // should be non-empty, fully signed, and internally consistent.
+    if (d.intact === true && d.invalid === 0 && d.chain_breaks === 0 &&
+        d.tail_truncated === false && d.missing_entries === 0)
+      row('PASS', 'GET', '/api/audit/verify (chain intact)', r.status,
+          `${d.total} entries, ${d.valid} valid, head agrees (${d.expected_entries})`, r.ms);
+    else
+      row('FAIL', 'GET', '/api/audit/verify (chain intact)', r.status,
+          `TAMPER INDICATED -- invalid:${d.invalid} breaks:${d.chain_breaks} ` +
+          `missing:${d.missing_entries} truncated:${d.tail_truncated}` +
+          (d.first_break_at ? ` first_break_at:${d.first_break_at}` : ''), r.ms);
+
+    // The head count must agree with the rows actually present. A mismatch here
+    // is the tail-truncation signal, which the chain alone cannot detect.
+    if (d.expected_entries === d.total)
+      row('PASS', 'GET', '/api/audit/verify (head count)', r.status,
+          `expected_entries ${d.expected_entries} == total ${d.total}`, r.ms);
+    else
+      row('FAIL', 'GET', '/api/audit/verify (head count)', r.status,
+          `head expects ${d.expected_entries} but ${d.total} rows present ` +
+          `-- ${d.missing_entries} entries missing`, r.ms);
+
+    // Unsigned rows inside a signed ledger break chain anchoring, so they are
+    // worth surfacing even though they are not proof of tampering.
+    if (d.unsigned > 0)
+      row('WARN', 'GET', '/api/audit/verify (unsigned rows)', r.status,
+          `${d.unsigned} unsigned entries -- pre-dates signing, or written while disabled`, r.ms);
+  }
+
+  // -------------------------------------------------------------------------
+  section('13. Cleanup -- delete test item');
+  // -------------------------------------------------------------------------
+  prog('Cleaning up...');
+
+  if (testInqId) {
+    r = await api('DELETE', '/api/inquiries/' + testInqId);
+    row(r.ok ? 'PASS' : 'WARN', 'DELETE', '/api/inquiries/:id (cleanup)', r.status,
+        r.ok ? 'Test inquiry deleted' : JSON.stringify(r.data), r.ms);
+  }
+  if (testListingId) {
+    r = await api('DELETE', '/api/listings/' + testListingId);
+    row(r.ok ? 'PASS' : 'WARN', 'DELETE', '/api/listings/:id (cleanup)', r.status,
+        r.ok ? 'Test listing deleted' : JSON.stringify(r.data), r.ms);
+  }
+
+  if (testItemId) {
+    r = await api('DELETE', '/api/items/' + testItemId);
+    row(r.ok ? 'PASS' : 'WARN', 'DELETE', '/api/items/:id (test item cleanup)', r.status,
+        r.ok ? 'Test item deleted' : JSON.stringify(r.data), r.ms);
+  } else {
+    row('SKIP', 'DELETE', '/api/items/:id (test item cleanup)', '-', 'No test item to delete', null);
+  }
+
+  // -------------------------------------------------------------------------
+  // Final summary
+  // -------------------------------------------------------------------------
+  const totalMs = Date.now() - startTime.v;
+  document.getElementById('s-ms').textContent = totalMs + 'ms';
+  prog(`Done in ${totalMs}ms -- ${passed} passed, ${failed} failed, ${warned} warnings, ${skipped} skipped`);
+
+  // v1.3.1 -- The negative/security tests intentionally receive 401/404, which
+  // Chrome's network layer logs as "Failed to load resource" no matter how the
+  // page handles them: fetch() does not reject on HTTP status, and those lines
+  // bypass console.error, so page JS cannot swallow them one by one. On a fully
+  // green run they are pure noise, so clear the console and reprint a clean
+  // summary. If anything failed or warned, the console is left untouched so real
+  // problems stay visible. (No effect when DevTools "Preserve log" is enabled.)
+  if (document.getElementById('quiet-console').checked && failed === 0 && warned === 0) {
+    console.clear();
+    console.log(`Metis API suite: ${passed} passed, ${skipped} skipped in ${totalMs}ms` +
+                ` -- expected 401/404 rejections cleared from console.`);
+  }
+
+  document.getElementById('run-btn').disabled = false;
+}
+</script>
+</body>
+</html>
